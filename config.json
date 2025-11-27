@@ -1,0 +1,9 @@
+{
+    "TIMEZONE":"Asia/Taipei",
+    "LANGUAGE":"ch",
+    "GS_SCOPES": ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"],
+    "SPREADSHEET_KEY": "SPREADSHEET_KEY_HERE",
+    "LINE_CHANNEL_ACCESS_TOKEN" : "LINE_CHANNEL_ACCESS_TOKEN_HERE",
+    "LINE_CHANNEL_SECRET" : "LINE_CHANNEL_SECRET_HERE",
+    "WEATHER_API_KEY": "WEATHER_API_KEY_HERE"
+}
