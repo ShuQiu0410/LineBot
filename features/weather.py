@@ -27,11 +27,8 @@ def weather_check(address):
             temp = result[i]['temp'] if result[i]['temp'] != False else ''
             humid = result[i]['humid'] if result[i]['humid'] != False else ''
             
-            weather = '☁️陰' if weather == '陰' else weather
-            weather = '☀️晴' if weather == '晴' else weather
-            weather = '🌧️雨' if weather == '雨' else weather
-            weather = '🌦️陰有雨' if weather == '陰有雨' else weather
-            
             output = f'「{i}」的天氣狀況「{weather}」，溫度 {temp} 度，相對濕度 {humid}%'
             break
     return output
+
+print(weather_check("屏東縣屏東市"))

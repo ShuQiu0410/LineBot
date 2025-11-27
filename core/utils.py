@@ -56,6 +56,7 @@ GS_SCOPES = ['https://spreadsheets.google.com/feeds']
 def get_gspread_client():
     
     config = load_config() 
+    logging.info(f"Loaded config in get_gspread_client: {config}")
     AUTH_JSON_FILE = config['AUTH_JSON_FILE'] 
     GS_SCOPES = config['GS_SCOPES']
     """建立 gspread 客戶端連線"""
@@ -64,17 +65,21 @@ def get_gspread_client():
         raise FileNotFoundError(f"{AUTH_JSON_FILE} not found in container.")
 
     cr = sac.from_json_keyfile_name(AUTH_JSON_FILE, GS_SCOPES)
+    logging.info("Service account credentials created successfully.")
     gc = gspread.authorize(cr)
+    logging.info("Gspread client authorized successfully.")
     return gc
 
 
 def get_current_worksheet(gc):
     """取得或建立當月的工作表 (Worksheet)"""
     current_time = datetime.datetime.now(pytz.timezone(TIMEZONE))
+    logging.info(f"Current time in {TIMEZONE}: {current_time}")
     sheet_title = current_time.strftime('%Y-%m')
+    logging.info(f"Target sheet title: {sheet_title}")
     
     sheet = gc.open_by_key(SPREADSHEET_KEY)
-    
+    logging.info("Spreadsheet opened successfully.")
     try:
         wks = sheet.worksheet(sheet_title)
     except gspread.WorksheetNotFound:
@@ -107,10 +112,11 @@ def get_all_records():
     
     try:
         gc = get_gspread_client()
+        logging.info("Gspread client created successfully.")
         wks, current_time = get_current_worksheet(gc)
-        
+        logging.info("Current worksheet obtained successfully.")
         data = wks.get_all_values()
-        
+        logging.info(f"Data retrieved: {data}")
         # 將第一行為欄位名稱
         df = pd.DataFrame(data[1:], columns=data[0])
         return df, current_time
@@ -118,7 +124,11 @@ def get_all_records():
     except Exception as e:
         logging.error(f"Failed to read from sheet: {e}")
         return None, None
-    
+
+def get_version():
+    """取得應用程式版本資訊"""
+    return "LineBotGitHub Version 1.1.1"
+
 def _init_config_():
     """
     測試專用：初始化全域配置變數，避免在測試中重複讀取檔案。

@@ -1,120 +1,141 @@
 import sys
 import os
 import traceback
-# 導入記帳功能邏輯
-from features.accounting import accounting_logic
-import core.utils
+import json 
 import re
 import logging
-
-# 確保 Python 能夠找到 core/ 和 features/ 目錄下的模組
-current_dir = os.path.dirname(os.path.abspath(__file__))
-# 移除可能存在的 main.py 路徑，確保環境乾淨
-if current_dir in sys.path:
-    sys.path.remove(current_dir)
-# 確保 core 和 features 的父目錄在路徑中
-parent_dir = os.path.abspath(os.path.join(current_dir, '..'))
-if parent_dir not in sys.path:
-    sys.path.insert(0, parent_dir)
-
-
-
-from flask import Flask, request, abort
-import json   
+from flask import Flask, request, abort, Response
 from linebot import LineBotApi, WebhookHandler
 from linebot.exceptions import InvalidSignatureError
-from linebot.models import TextSendMessage
-from features.accounting import write_sheet
+from linebot.models import MessageEvent, TextMessage, TextSendMessage
+
+# 導入核心模組和功能
+import core.utils
+from features.accounting import accounting_logic
+# 假設您還會創建 features/weather.py 和 features/stock.py
+# 雖然我們沒有這些檔案的程式碼，但先在這裡定義導入，遵循您的邏輯
+# from features.weather import weather_check
+# from features.stock import stock_check
+
+
+# 設定日誌
+logging.basicConfig(level=logging.INFO)
+
+# --- 路徑設定 ---
+# 確保 Python 能夠找到 core/ 和 features/ 目錄下的模組 (這是 Gunicorn 環境的標準做法)
+current_dir = os.path.dirname(os.path.abspath(__file__))
+if current_dir not in sys.path:
+    sys.path.append(current_dir)
+
+# --- 全局配置和 LINE 初始化 (只執行一次) ---
+try:
+    # 在服務啟動時只載入一次配置，效率更高
+    GLOBAL_CONFIG = core.utils.load_config() 
+    LINE_CHANNEL_ACCESS_TOKEN = GLOBAL_CONFIG['LINE_CHANNEL_ACCESS_TOKEN']
+    LINE_CHANNEL_SECRET = GLOBAL_CONFIG['LINE_CHANNEL_SECRET']
+    
+    # 初始化 LINE 物件
+    line_bot_api = LineBotApi(LINE_CHANNEL_ACCESS_TOKEN)
+    handler = WebhookHandler(LINE_CHANNEL_SECRET)
+
+    logging.info("LINE Bot configurations loaded successfully.")
+    logging.info(f"使用的試算表金鑰: {GLOBAL_CONFIG.get('SPREADSHEET_KEY', 'N/A')}")
+    logging.info(f"目標時區: {GLOBAL_CONFIG.get('TIMEZONE', 'N/A')}\n")
+
+except Exception as e:
+    logging.error(f"--- 致命錯誤: 初始化失敗 ---")
+    logging.error(f"無法載入配置或初始化 Line Bot API: {e}")
+    logging.error(traceback.format_exc())
+    # 這裡不能 raise，否則 Flask 啟動會失敗，但功能會無法運作
+    line_bot_api = None 
+    handler = None
+
 
 app = Flask(__name__)
 
+# --- 訊息事件處理器 (使用 Line Bot SDK 的裝飾器模式更簡潔) ---
+@handler.add(MessageEvent, message=TextMessage)
+def handle_text_message(event):
+    core.utils._init_config_()
+    """處理所有文字訊息，分發給各個功能模組"""
+    
+    if line_bot_api is None:
+        # 如果初始化失敗，嘗試回覆錯誤 (雖然在 LINE 平台可能看不到)
+        return
+        
+    received_text = event.message.text
+    response = None
+
+    try:
+        # --- 導入功能模組並判斷指令 ---
+        
+        if re.search(r'天氣|weather', received_text) is not None:
+            from features.weather import weather_check 
+            received_text = received_text.replace('台', '臺')
+            response = weather_check(received_text)
+            
+        elif re.search(r'股票|stock', received_text) is not None:
+            from features.stock import stock_check
+            user_input = re.sub(r'[股票stock]', '', received_text).strip()
+            response = stock_check(user_input)
+            
+        else:
+            # 預設為記帳功能
+            response = accounting_logic(received_text)
+            
+        # --- 回覆處理 ---
+        if response is None:
+            # 記帳功能返回 None，代表非記帳訊息
+            line_bot_api.reply_message(event.reply_token, TextSendMessage('非記帳訊息，已忽略。'))
+        else:
+            line_bot_api.reply_message(event.reply_token, TextSendMessage(response))
+            
+    except Exception as e:
+        logging.error(f"**致命錯誤:** 處理訊息 '{received_text}' 失敗。")
+        logging.error(f"錯誤類型: {type(e).__name__}")
+        logging.error(traceback.format_exc())
+        
+        # 發生錯誤時，回覆使用者錯誤訊息
+        line_bot_api.reply_message(event.reply_token, TextSendMessage('處理您的請求時發生錯誤。請稍後再試。'))
+
+# --- Webhook 路由處理 ---
 @app.route("/callback", methods=['POST'])
 def callback():
-    from core.utils import load_config
-    config = load_config()
-    LINE_CHANNEL_ACCESS_TOKEN = config['LINE_CHANNEL_ACCESS_TOKEN']
-    LINE_CHANNEL_SECRET = config['LINE_CHANNEL_SECRET']
-    line_bot_api = LineBotApi(LINE_CHANNEL_ACCESS_TOKEN)
+    """接收所有 LINE Webhook 請求"""
+    if handler is None:
+        # 如果 Line Bot API 初始化失敗，直接返回錯誤
+        logging.error("LINE API Handler/Client not initialized. Check config.json.")
+        return Response('Initialization Error', status=500, mimetype='text/plain')
+        
+    signature = request.headers.get("X-Line-Signature")
     body = request.get_data(as_text=True)
-    signature = request.headers['X-Line-Signature']
-    handler = WebhookHandler(LINE_CHANNEL_SECRET)
+    
     try:
-
-        # 綁定訊息回傳的相關資訊
+        # 處理實際事件
         handler.handle(body, signature)
-
-        # 解析 LINE 訊息
-        json_data = json.loads(body)
-        event = json_data['events'][0]
-        tk = event['replyToken']
-        msg_type = event['message']['type']
-
-        # 只處理文字訊息
-        if msg_type != 'text':
-            line_bot_api.reply_message(tk, TextSendMessage('你傳的不是文字呦～'))
-            return 'OK'
-        try:
-            import core.utils
-            config = core.utils.load_config()
-            logging.info(f"使用的試算表金鑰: {config['SPREADSHEET_KEY']}")
-            logging.info(f"目標時區: {config['TIMEZONE']}\n")
-        except Exception as e:
-            logging.warning(f"警告: 無法導入 core.utils。請確認 core/utils.py 檔案正確。錯誤: {e}")
-            
-        user_input = event['message']['text']
-        try:
-            # 呼叫核心邏輯
-            if re.search(r'天氣|weather', user_input) is not None:
-                from features.weather import weather_check
-                user_input = user_input.replace('台', '臺')
-                response = weather_check(user_input)
-            elif re.search(r'股票|stock', user_input) is not None:
-                from features.stock import stock_check
-                user_input = re.sub(r'[股票stock]', '', user_input).strip()
-                response = stock_check(user_input)
-            else:
-                response = accounting_logic(user_input)
-            
-            if response is None:
-                line_bot_api.reply_message(tk, TextSendMessage('非設定指令或記帳訊息，已忽略。'))
-            else:
-                line_bot_api.reply_message(tk, TextSendMessage(response))
-                
-        except Exception as e:
-            logging.error(f"**致命錯誤:** 測試 '{user_input}' 失敗。")
-            logging.error(f"錯誤類型: {type(e).__name__}")
-            logging.error(traceback.format_exc())
-            logging.error("-" * 30)
-            line_bot_api.reply_message(tk, TextSendMessage('處理您的請求時發生錯誤。請稍後再試。'))
-
+        
     except InvalidSignatureError:
-
-        print("Invalid signature. Check your channel access token/secret.")
-
-        return 'Invalid signature', 400
+        logging.warning("Webhook: Invalid signature. Check your channel access token/secret.")
+        return Response('Invalid signature', status=400, mimetype='text/plain')
 
     except Exception as e:
+        # 捕捉在 handler.handle 期間發生的所有錯誤 (包括在 handle_text_message 中未處理的)
+        logging.error("--- FATAL ERROR during handler.handle ---")
+        logging.error(traceback.format_exc())
+        
+        # 即使發生錯誤，仍然返回 200 OK 給 LINE 平台，避免重試攻擊
+        return Response('Internal Error Processed', status=200, mimetype='text/plain') 
+        
+    # 正常訊息處理成功後
+    return Response('OK', status=200, mimetype='text/plain')
 
-        # <<< --- 請專注這裡的修正 --- >>>
+# Health Check 路由
+@app.route("/", methods=['GET'])
+def health_check():
+    return 'Server is running', 200
 
-        # 打印出完整的錯誤類型和訊息，這會在 Cloud Run 日誌中顯示
 
-        import traceback
+if __name__ == "__main__":
+    port = int(os.environ.get('PORT', 8080))
+    app.run(host='0.0.0.0', port=port, debug=True)
 
-        print("--- FATAL APPLICATION ERROR ---")
-
-        print(traceback.format_exc())
-
-        print(f"Error processing LINE webhook: {e}")
-
-        # <<< --- 修正結束 --- >>>
-
-        # 捕捉 Gspread 或其他錯誤
-
-        print(f"Error processing LINE webhook: {e}")
-
-        return 'Internal Server Error', 500
-
-       
-
-    return 'OK'

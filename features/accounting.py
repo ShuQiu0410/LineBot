@@ -15,6 +15,9 @@ def _parse_input_to_record(text):
     if re.search(r'總|total|查帳', text) is not None:
         return 'QUERY_TOTAL', None, None
     
+    if re.search(r'version|版本', text) is not None:
+        return 'QUERY_VERSION', None, None
+    
     # 匹配數字 (接受整數和小數)
     match = re.search(r'(\d+)', text)
     if not match:
@@ -74,6 +77,9 @@ def accounting_logic(text):
     if action == 'QUERY_TOTAL':
         return _calculate_total()
         
+    if action == 'QUERY_VERSION':
+        return core.utils.get_version()
+    
     if action is None:
         return None # 不是記帳或指令，讓其他 handler 處理
         
