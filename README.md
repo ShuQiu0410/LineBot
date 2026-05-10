@@ -7,6 +7,8 @@
 
 [到氣象資料開放平台](https://opendata.cwa.gov.tw/index)中申請帳號並取得授權碼，複製到config.json中
 
+just test git command and push to github
+
 ## 如何使用
 透過傳送訊息給LINE的帳號，程式將自動處理訊息
 ### 天氣
